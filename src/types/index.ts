@@ -5,11 +5,12 @@ export type PageRoute =
   | 'translator'
   | 'dictionary'
   | 'history'
+  | 'simulation'
   | 'customization'
   | 'settings'
   | 'tutorial';
 
-export type AvatarId = 'icaro';
+export type AvatarId = 'icaro' | 'cuong';
 
 export interface AvatarConfig {
   id: AvatarId;
@@ -73,6 +74,7 @@ export interface DictionaryItem {
 }
 
 export interface TranslationHistoryItem {
+  signLanguage?: 'asl' | 'vsl';
   id: string;
   timestamp: number;
   dateString: string;

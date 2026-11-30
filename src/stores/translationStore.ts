@@ -14,7 +14,7 @@ interface TranslationState {
   activeSegmentIndex: number;
 
   setInputText: (text: string) => void;
-  translateText: (text: string, saveHistory?: boolean) => Promise<ASLCompilationResult>;
+  translateText: (text: string, saveHistory?: boolean, language?: 'asl' | 'vsl') => Promise<ASLCompilationResult>;
   clearInput: () => void;
   loadHistory: () => Promise<void>;
   setActiveSegmentIndex: (index: number) => void;
@@ -30,14 +30,15 @@ export const useTranslationStore = create<TranslationState>((set, get) => ({
 
   setInputText: (text) => set({ inputText: text }),
 
-  translateText: async (text: string, saveHistory = true) => {
+  translateText: async (text: string, saveHistory = true, language) => {
     set({ isTranslating: true, inputText: text });
     try {
       const settings = useSettingsStore.getState().settings;
+      const signLanguage = language ?? settings.signLanguage ?? 'vsl';
       let result: ASLCompilationResult;
 
       // 1. If hybrid AI mode is enabled and Gemini API key is provided, try Gemini API
-      if (settings.translationEngine === 'hybrid' && settings.geminiApiKey?.trim()) {
+      if (signLanguage === 'asl' && settings.translationEngine === 'hybrid' && settings.geminiApiKey?.trim()) {
         try {
           const hybrid = await requestHybridGloss(
             text,
@@ -48,15 +49,15 @@ export const useTranslationStore = create<TranslationState>((set, get) => ({
 
           // Compile using tokens provided by Gemini AI
           const glossSequence = hybrid.tokens.map((t) => t.text).join(' ');
-          result = compileASLUtterance(glossSequence || text, settings.signLanguage);
+          result = compileASLUtterance(glossSequence || text, signLanguage);
         } catch (hybridErr) {
           // Gracefully fallback to local lexicon compiler
           set({ hybridResult: null });
-          result = compileASLUtterance(text, settings.signLanguage);
+          result = compileASLUtterance(text, signLanguage);
         }
       } else {
         set({ hybridResult: null });
-        result = compileASLUtterance(text, settings.signLanguage);
+        result = compileASLUtterance(text, signLanguage);
       }
 
       set({ compilationResult: result, isTranslating: false });
@@ -74,6 +75,7 @@ export const useTranslationStore = create<TranslationState>((set, get) => ({
           }),
           inputText: text.trim(),
           inputLang: settings.inputLanguage,
+          signLanguage,
           gloss: result.segments.map((s) => s.gloss).join(' '),
           signedCount: result.signedWords.length,
           spelledCount: result.spelledWords.length

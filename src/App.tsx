@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { useAppStore } from './stores/appStore';
 import { useSettingsStore } from './stores/settingsStore';
+import { usePlayerStore } from './stores/playerStore';
 import { useTranslationStore } from './stores/translationStore';
 import { Home } from './pages/Home';
 import { Translator } from './pages/Translator';
@@ -10,6 +11,7 @@ import { Customization } from './pages/Customization';
 import { Settings } from './pages/Settings';
 import { Tutorial } from './pages/Tutorial';
 import { DrawerMenu } from './components/common/DrawerMenu';
+import { Header } from './components/common/Header';
 import { EvaluationModal } from './components/modals/EvaluationModal';
 import { WordDetailModal } from './components/modals/WordDetailModal';
 import { ShareModal } from './components/modals/ShareModal';
@@ -22,6 +24,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     loadSettings();
+    void usePlayerStore.getState().loadStoredAvatar();
     loadHistory();
 
     // Register service worker if available in production
@@ -53,6 +56,17 @@ export const App: React.FC = () => {
           {currentRoute === 'translator' && <Translator />}
           {currentRoute === 'dictionary' && <Dictionary />}
           {currentRoute === 'history' && <History />}
+          {currentRoute === 'simulation' && (
+            <>
+              <Header showBack />
+              <iframe
+                title="Mô phỏng bàn tay 3D"
+                src={`${import.meta.env.BASE_URL}simulation/mophong1.html`}
+                className="min-h-0 w-full flex-1 border-0"
+                allowFullScreen
+              />
+            </>
+          )}
           {currentRoute === 'customization' && <Customization />}
           {currentRoute === 'settings' && <Settings />}
           {currentRoute === 'tutorial' && <Tutorial />}

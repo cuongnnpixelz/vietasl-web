@@ -3,7 +3,7 @@ import { AppSettings, PlaybackSpeed } from '../types';
 import { getStoredSettings, saveStoredSettings } from '../services/db';
 
 const DEFAULT_SETTINGS: AppSettings = {
-  signLanguage: 'asl',
+  signLanguage: 'vsl', // Default to VSL (Vietnamese Sign Language) for VietASL
   inputLanguage: 'vi',
   speechLanguage: 'vi-VN',
   translationEngine: 'hybrid',

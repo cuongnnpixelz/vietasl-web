@@ -8,6 +8,7 @@ import { SIGN_LEXICON, SYNONYM_MAP } from './signDictionary';
 import { SIGN_CLIPS } from './signClips';
 import { signLearnerInstance } from './signLearner';
 import { spellingLetters, spellingDuration } from './fingerspelling';
+import { tokenizeVietnameseToVSL } from '../vsl/vslTokenizer';
 
 // Stopwords to eliminate (pure auxiliary verbs, articles, grammatical particles)
 const STOPWORDS = new Set([
@@ -78,6 +79,7 @@ function detectSentenceEmotion(text, rawWords, sentenceType) {
  * @returns {{ tokens: GlossToken[], sentenceType: string, summary: string }}
  */
 export function convertTextToGloss(text, signLangCode = 'asl') {
+  if (signLangCode === 'vsl') return tokenizeVietnameseToVSL(text);
   if (!['asl', 'vsl'].includes(signLangCode)) throw new Error('Chỉ hỗ trợ ASL và VSL.');
   if (!text || typeof text !== 'string') {
     return { tokens: [], sentenceType: 'STATEMENT', summary: '' };
@@ -194,30 +196,29 @@ export function convertTextToGloss(text, signLangCode = 'asl') {
         type: 'SIGN',
         duration: signData.duration || 1000,
         nmm: tokenNmm,
+        questionEyebrows: isQuestion && tokenNmm.eyebrows !== 'neutral' ? tokenNmm.eyebrows : undefined,
         desc: signData.desc || `Ký hiệu: ${word}`
       });
     } else {
       // Out-Of-Vocabulary (OOV) or Proper Noun -> Trigger Fingerspelling Fallback with clean diacritics
       const letters = spellingLetters(word, signLangCode);
 
-      if (letters.length > 0) {
-        glossTokens.push({
-          id: `FS_${word}_${i}`,
-          clipKey: 'FINGERSPELL',
-          signLang: signLangCode,
-          text: word,
-          gloss: letters.join('-'),
-          type: 'FINGERSPELL',
-          letters: letters,
-          duration: spellingDuration(letters),
-          nmm: {
-            ...sentenceEmotion,
-            eyebrows: sentenceType === 'WH_QUESTION' ? 'furrowed' : sentenceType === 'YES_NO_QUESTION' ? 'raised' : 'neutral',
-            smile: sentenceEmotion.smile ?? 0.1
-          },
-          desc: `Đánh vần ngón tay (Fingerspell): ${letters.join('-')}`
-        });
-      }
+      glossTokens.push({
+        id: `FS_${word}_${i}`,
+        clipKey: 'FINGERSPELL',
+        signLang: signLangCode,
+        text: word,
+        gloss: letters.join('-'),
+        type: 'FINGERSPELL',
+        letters: letters,
+        duration: spellingDuration(letters),
+        nmm: {
+          ...sentenceEmotion,
+          eyebrows: sentenceType === 'WH_QUESTION' ? 'furrowed' : sentenceType === 'YES_NO_QUESTION' ? 'raised' : 'neutral',
+          smile: sentenceEmotion.smile ?? 0.1
+        },
+        desc: `Đánh vần ngón tay (Fingerspell): ${letters.join('-')}`
+      });
     }
   }
 

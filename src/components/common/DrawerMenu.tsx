@@ -3,6 +3,7 @@ import {
   Languages,
   BookOpen,
   History,
+  Hand,
   Palette,
   Settings,
   HelpCircle,
@@ -95,6 +96,14 @@ export const DrawerMenu: React.FC = () => {
               >
                 <History size={20} />
                 <span>Lịch sử</span>
+              </button>
+
+              <button
+                onClick={() => handleNav('simulation')}
+                className={`w-[calc(100%-16px)] ${navItemClass('simulation')}`}
+              >
+                <Hand size={20} />
+                <span>Mô phỏng</span>
               </button>
             </div>
           </div>

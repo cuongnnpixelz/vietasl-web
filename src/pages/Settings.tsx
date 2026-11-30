@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Header } from '../components/common/Header';
 import { useSettingsStore } from '../stores/settingsStore';
 import { useAppStore } from '../stores/appStore';
-import { checkHybridHealth } from '../services/hybridClient';
+import { checkHybridHealth, usesDeviceGemini } from '../services/hybridClient';
 import {
   Globe,
   Mic,
@@ -80,9 +80,14 @@ export const Settings: React.FC = () => {
               <p className="text-sm font-semibold text-[#373F41]">Hệ thống ký hiệu đích</p>
               <p className="text-xs text-[#939293]">Ngôn ngữ ký hiệu biểu diễn bởi 3D avatar</p>
             </div>
-            <span className="text-xs font-bold px-2.5 py-1 rounded bg-[#D6E5F9] text-[#1447A6]">
-              ASL (American Sign Language)
-            </span>
+            <select
+              value={settings.signLanguage}
+              onChange={(e) => updateSetting('signLanguage', e.target.value as 'vsl' | 'asl')}
+              className="text-xs font-bold px-3 py-1.5 rounded-lg bg-[#D6E5F9] text-[#1447A6] border border-[#1447A6]/20 focus:outline-none focus:ring-2 focus:ring-[#1447A6]"
+            >
+              <option value="vsl">VSL (Việt Nam - Chuẩn Hà Nội / UNICEF)</option>
+              <option value="asl">ASL (American Sign Language)</option>
+            </select>
           </div>
 
           <div className="flex justify-between items-center py-1 border-t border-black/5">
@@ -156,7 +161,7 @@ export const Settings: React.FC = () => {
                     type="password"
                     value={settings.geminiApiKey || ''}
                     onChange={(e) => updateSetting('geminiApiKey', e.target.value)}
-                    placeholder="Dán khóa API Key của bạn (hoặc cấu hình trong .env.local)..."
+                    placeholder={usesDeviceGemini() ? 'Dán API key Gemini của bạn' : 'Dán API key hoặc cấu hình trong .env.local'}
                     className="flex-1 px-3 py-2 bg-gray-50 border border-black/10 rounded-lg text-xs text-[#373F41] focus:outline-none focus:border-[#1447A6]"
                   />
                   <button
@@ -168,7 +173,7 @@ export const Settings: React.FC = () => {
                   </button>
                 </div>
                 <p className="text-[11px] text-[#939293] mt-1">
-                  Khóa API được lưu trữ an toàn trong trình duyệt của bạn và chỉ gửi tới endpoint dịch máy chủ nội bộ.
+                  {usesDeviceGemini() ? 'App lưu khóa trên điện thoại và kết nối trực tiếp với Google qua Internet.' : 'Khóa được lưu trong trình duyệt và gửi tới máy chủ VietASL khi dịch.'}
                 </p>
               </div>
 

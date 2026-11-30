@@ -1,9 +1,10 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { usePlayerStore } from '../stores/playerStore';
-import { useTranslationStore } from '../stores/translationStore';
 import { AvatarModel } from './AvatarModel';
 import { RigController } from './RigController';
+import { canvasStreamer } from './CanvasStreamer';
+import { useAppStore } from '../stores/appStore';
 
 interface AvatarCanvasProps {
   className?: string;
@@ -24,6 +25,7 @@ export const AvatarCanvas: React.FC<AvatarCanvasProps> = ({ className, onRigRead
 
   const rigControllerRef = useRef<RigController | null>(null);
   const avatarModelRef = useRef<AvatarModel | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
 
   useEffect(() => {
     if (!canvasRef.current || !containerRef.current) return;
@@ -33,6 +35,7 @@ export const AvatarCanvas: React.FC<AvatarCanvasProps> = ({ className, onRigRead
 
     // 1. Scene
     const scene = new THREE.Scene();
+    sceneRef.current = scene;
     scene.background = new THREE.Color('#E5E5E5'); // VLibras exact player background
 
     // 2. Camera - Optimized ASL signing space framing:
@@ -47,7 +50,7 @@ export const AvatarCanvas: React.FC<AvatarCanvasProps> = ({ className, onRigRead
     camera.position.set(0, initialCamY, initialDist);
     camera.lookAt(0, initialLookY, 0);
 
-    // 3. Renderer with ACESFilmic Tone Mapping for rich studio colors
+    // 3. Renderer with ACESFilmic Tone Mapping for rich studio colors (Shadows disabled for maximum FPS)
     const renderer = new THREE.WebGLRenderer({
       canvas: canvasRef.current,
       antialias: true,
@@ -55,22 +58,18 @@ export const AvatarCanvas: React.FC<AvatarCanvasProps> = ({ className, onRigRead
     });
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = false; // Disabled shadows for zero lag
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
 
     // 4. VLibras-Style Studio 4-Point Lighting & Hair/Hand Highlights
-    const ambientLight = new THREE.AmbientLight(0xffffff, 0.55);
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.65);
     scene.add(ambientLight);
 
     // Key Light (Main soft sunlight from top-right)
     const dirLight = new THREE.DirectionalLight(0xfff8f0, 1.25);
     dirLight.position.set(1.8, 3.5, 2.5);
-    dirLight.castShadow = true;
-    dirLight.shadow.mapSize.width = 1024;
-    dirLight.shadow.mapSize.height = 1024;
-    dirLight.shadow.bias = -0.0005;
+    dirLight.castShadow = false;
     scene.add(dirLight);
 
     // Fill Light (Soft ambient bounce from lower left)
@@ -88,35 +87,11 @@ export const AvatarCanvas: React.FC<AvatarCanvasProps> = ({ className, onRigRead
     rimLight.position.set(0, 2.8, -2.5);
     scene.add(rimLight);
 
-    // Floor shadow receiver plane
-    const floorGeom = new THREE.PlaneGeometry(10, 10);
-    const floorMat = new THREE.ShadowMaterial({ opacity: 0.12 });
-    const floor = new THREE.Mesh(floorGeom, floorMat);
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = 0.04;
-    floor.receiveShadow = true;
-    scene.add(floor);
-
-    // 5. Load Official 3D Character (Ícaro from BLENDER_PADRAO_VLIBRAS)
-    const avatar = new AvatarModel(avatarConfig);
-    scene.add(avatar.rootGroup);
-    avatarModelRef.current = avatar;
-
     // 6. Rig Controller with throttled callbacks
-    const controller = new RigController(avatar);
-
-    avatar
-      .load(`${import.meta.env.BASE_URL || '/'}avatars/avatar.glb`.replace(/\/\//g, '/'), avatarConfig)
-      .then(() => {
-        controller.setAvatar(avatar);
-      })
-      .catch((err) => {
-        console.error('Failed to load /avatars/avatar.glb:', err);
-      });
+    const controller = new RigController(new AvatarModel());
 
     let lastProgressTime = 0;
     let lastReportedProgress = -1;
-    let lastReportedSegment = -1;
 
     controller.setCallbacks({
       onProgress: (progress, currentTime, duration) => {
@@ -128,25 +103,10 @@ export const AvatarCanvas: React.FC<AvatarCanvasProps> = ({ className, onRigRead
           usePlayerStore.getState().setProgress(progress);
         }
 
-        // Query active word segment without re-rendering AvatarCanvas
-        const currentResult = useTranslationStore.getState().compilationResult;
-        if (currentResult && currentResult.segments.length > 0) {
-          const segCount = currentResult.segments.length;
-          const index = Math.min(segCount - 1, Math.floor((progress / 100) * segCount));
-          if (index !== lastReportedSegment) {
-            lastReportedSegment = index;
-            useTranslationStore.getState().setActiveSegmentIndex(index);
-            const currentSeg = currentResult.segments[index];
-            if (currentSeg) {
-              usePlayerStore.getState().setSubtitles(currentSeg.rawWord, currentSeg.gloss);
-            }
-          }
-        }
       },
       onFinish: () => {
         usePlayerStore.getState().setProgress(100);
         usePlayerStore.getState().setStatus('finished');
-        avatarModelRef.current?.setFacialExpression(0, 0.2); // Gentle smile on finish
       }
     });
 
@@ -155,44 +115,59 @@ export const AvatarCanvas: React.FC<AvatarCanvasProps> = ({ className, onRigRead
     onRigReady?.(controller);
 
     // 7. Interactive Orbit (Mouse & Touch Drag)
-    let isDragging = false;
-    let prevMouseX = 0;
-    let prevMouseY = 0;
+    const canvas = canvasRef.current;
+    const pointers = new Map<number, THREE.Vector2>();
+    // Zoom only the phone's preview. The TFT captures the unscaled canvas pixels.
+    let previewZoom = 1;
+    const setZoom = (zoom: number) => {
+      previewZoom = THREE.MathUtils.clamp(zoom, 0.75, 1.65);
+      canvas.style.transform = `scale(${previewZoom})`;
+    };
 
     const handlePointerDown = (e: PointerEvent) => {
-      isDragging = true;
-      prevMouseX = e.clientX;
-      prevMouseY = e.clientY;
+      if (pointers.size >= 2) return;
+      pointers.set(e.pointerId, new THREE.Vector2(e.clientX, e.clientY));
+      canvas.setPointerCapture(e.pointerId);
     };
 
     const handlePointerMove = (e: PointerEvent) => {
+      const point = pointers.get(e.pointerId);
+      if (!point) return;
+      const deltaX = e.clientX - point.x;
+      const deltaY = e.clientY - point.y;
+      if (pointers.size === 2) {
+        const [first, second] = pointers.values();
+        const before = first.distanceTo(second);
+        point.set(e.clientX, e.clientY);
+        const after = first.distanceTo(second);
+        if (before > 1 && after > 1) setZoom(previewZoom * after / before);
+        return;
+      }
+      point.set(e.clientX, e.clientY);
       const current = avatarModelRef.current;
-      if (!isDragging || !current || !current.rootGroup) return;
-      const deltaX = e.clientX - prevMouseX;
+      if (!current?.rootGroup) return;
       current.rootGroup.rotation.y += deltaX * 0.008;
 
       // Slight camera height adjustment
-      const deltaY = e.clientY - prevMouseY;
       camera.position.y = THREE.MathUtils.clamp(camera.position.y - deltaY * 0.002, 0.25, 0.85);
       camera.lookAt(0, 0.44, 0);
 
-      prevMouseX = e.clientX;
-      prevMouseY = e.clientY;
     };
 
-    const handlePointerUp = () => {
-      isDragging = false;
+    const handlePointerUp = (e: PointerEvent) => {
+      pointers.delete(e.pointerId);
     };
 
     const handleWheel = (e: WheelEvent) => {
       e.preventDefault();
-      camera.position.z = THREE.MathUtils.clamp(camera.position.z + e.deltaY * 0.001, 2.0, 4.4);
+      setZoom(previewZoom * Math.exp(-e.deltaY * 0.001));
     };
 
-    const canvas = canvasRef.current;
     canvas.addEventListener('pointerdown', handlePointerDown);
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp);
+    canvas.addEventListener('pointermove', handlePointerMove);
+    canvas.addEventListener('lostpointercapture', handlePointerUp);
+    canvas.addEventListener('pointercancel', handlePointerUp);
+    canvas.addEventListener('pointerup', handlePointerUp);
     canvas.addEventListener('wheel', handleWheel, { passive: false });
 
     // 8. Resize Handler
@@ -200,13 +175,13 @@ export const AvatarCanvas: React.FC<AvatarCanvasProps> = ({ className, onRigRead
       if (!containerRef.current) return;
       const w = containerRef.current.clientWidth;
       const h = containerRef.current.clientHeight;
+      if (!w || !h) return;
       camera.aspect = w / h;
-      const portrait = h > w;
-      camera.position.z = portrait ? 3.45 : 3.15;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     };
-    window.addEventListener('resize', handleResize);
+    const observer = new ResizeObserver(handleResize);
+    observer.observe(containerRef.current);
 
     // 9. Animation Loop
     let animationFrameId: number;
@@ -220,27 +195,62 @@ export const AvatarCanvas: React.FC<AvatarCanvasProps> = ({ className, onRigRead
       avatarModelRef.current?.update(delta);
       controller.update(delta);
       renderer.render(scene, camera);
+      canvasStreamer.captureAndSend(renderer.domElement);
     };
     animationFrameId = requestAnimationFrame(animate);
 
     // Cleanup
     return () => {
       cancelAnimationFrame(animationFrameId);
-      window.removeEventListener('resize', handleResize);
+      observer.disconnect();
       canvas.removeEventListener('pointerdown', handlePointerDown);
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
+      canvas.removeEventListener('pointermove', handlePointerMove);
+      canvas.removeEventListener('lostpointercapture', handlePointerUp);
+      canvas.removeEventListener('pointercancel', handlePointerUp);
+      canvas.removeEventListener('pointerup', handlePointerUp);
       canvas.removeEventListener('wheel', handleWheel);
+      avatarModelRef.current?.dispose();
+      avatarModelRef.current = null;
+      sceneRef.current = null;
+      rigControllerRef.current = null;
+      if (globalRigController === controller) globalRigController = null;
       renderer.dispose();
     };
   }, []);
 
+  useEffect(() => {
+    const scene = sceneRef.current;
+    const controller = rigControllerRef.current;
+    if (!scene || !controller) return;
+    let cancelled = false;
+    const config = usePlayerStore.getState().avatarConfig;
+    const model = new AvatarModel(config);
+    const file = config.id === 'cuong' ? 'vlibras.glb' : 'avatars/avatar.glb';
+    model.load(`${import.meta.env.BASE_URL}${file}`, config).then(() => {
+      if (cancelled) {
+        model.dispose();
+        return;
+      }
+      model.updateColors(usePlayerStore.getState().avatarConfig);
+      controller.setAvatar(model);
+      avatarModelRef.current?.dispose();
+      scene.add(model.rootGroup);
+      avatarModelRef.current = model;
+    }).catch(error => {
+      model.dispose();
+      if (cancelled) return;
+      console.error(`Failed to load ${file}`, error);
+      useAppStore.getState().showToast(`Không thể tải nhân vật ${config.name}.`);
+    });
+    return () => { cancelled = true; };
+  }, [avatarConfig.id]);
+
   // Handle PlayTrigger from any page
   useEffect(() => {
     if (playTrigger > 0 && pendingClip && rigControllerRef.current) {
-      rigControllerRef.current.playClip(pendingClip, speed);
+      rigControllerRef.current.playClip(pendingClip, usePlayerStore.getState().speed);
     }
-  }, [playTrigger, pendingClip, speed]);
+  }, [playTrigger, pendingClip]);
 
   // Update colors when config changes
   useEffect(() => {
@@ -258,7 +268,7 @@ export const AvatarCanvas: React.FC<AvatarCanvasProps> = ({ className, onRigRead
 
   return (
     <div ref={containerRef} className={`relative w-full h-full overflow-hidden select-none ${className || ''}`}>
-      <canvas ref={canvasRef} className="w-full h-full block cursor-grab active:cursor-grabbing touch-none" />
+      <canvas ref={canvasRef} className="w-full h-full block origin-[50%_28%] cursor-grab active:cursor-grabbing touch-none" />
     </div>
   );
 };

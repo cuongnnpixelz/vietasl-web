@@ -5,6 +5,27 @@ const position = (node: THREE.Object3D) => node.getWorldPosition(new THREE.Vecto
 const rotation = (node: THREE.Object3D) => node.getWorldQuaternion(new THREE.Quaternion());
 const FINGER_NAMES = ['Thumb', 'Index', 'Middle', 'Ring', 'Pinky'];
 
+// Apply rotations in the avatar's anatomical axes, independent of each GLB bone's roll.
+class FacialJoint {
+  private readonly rest: THREE.Quaternion;
+  private readonly basis: THREE.Quaternion;
+  private readonly inverseBasis: THREE.Quaternion;
+  private readonly target = new THREE.Quaternion();
+  private readonly angles = new THREE.Euler(0, 0, 0, 'YXZ');
+
+  constructor(private bone: THREE.Bone, root: THREE.Object3D) {
+    this.rest = bone.quaternion.clone();
+    this.basis = rotation(root).invert().multiply(rotation(bone));
+    this.inverseBasis = this.basis.clone().invert();
+  }
+
+  pose(pitch: number, yaw: number, roll: number, blend: number) {
+    this.target.setFromEuler(this.angles.set(pitch, yaw, roll))
+      .premultiply(this.inverseBasis).multiply(this.basis).premultiply(this.rest);
+    this.bone.quaternion.slerp(this.target, blend);
+  }
+}
+
 interface BoneBinding {
   source: THREE.Object3D;
   target: THREE.Object3D;
@@ -34,31 +55,55 @@ export class RetargetedIcaro {
   public driver: SigningDriver;
   public bones: Map<string, THREE.Bone> = new Map();
   private armChains: ArmChain[] = [];
-  private headBind: THREE.Quaternion = new THREE.Quaternion();
+  private head?: FacialJoint;
+  private jaw?: FacialJoint;
+  private elapsed = 0;
 
   // Face / Eyelids / Brow bones
-  private leftUpperLid: THREE.Bone | null = null;
-  private rightUpperLid: THREE.Bone | null = null;
+  private upperLids: FacialJoint[] = [];
   private blinkTimer: number = 0;
   private nextBlinkInterval: number = 2.4;
+
+  // Face Mesh & FACS Morph Targets
+  private faceMeshes: THREE.SkinnedMesh[] = [];
 
   constructor(model: THREE.Object3D, driver: SigningDriver) {
     this.model = model;
     this.driver = driver;
 
-    // Traverse and collect bones
+    // Traverse and collect bones & skinned meshes
     model.traverse((child) => {
+      if ((child as THREE.SkinnedMesh).isSkinnedMesh) {
+        const mesh = child as THREE.SkinnedMesh;
+        if (mesh.morphTargetDictionary && 'Sorriso' in mesh.morphTargetDictionary) {
+          this.faceMeshes.push(mesh);
+        }
+      }
+
       if ((child as THREE.Bone).isBone) {
         const bone = child as THREE.Bone;
         this.bones.set(bone.name, bone);
 
-        if (bone.name === 'BnPalpebSuper.L') this.leftUpperLid = bone;
-        if (bone.name === 'BnPalpebSuper.R') this.rightUpperLid = bone;
-        if (bone.name === 'Head') this.headBind.copy(bone.quaternion);
+        if (/^BnPalpebSuper\.?[LR]$/.test(bone.name)) this.upperLids.push(new FacialJoint(bone, model));
+        if (bone.name === 'BnMandibula') this.jaw = new FacialJoint(bone, model);
+        if (bone.name === 'Head') this.head = new FacialJoint(bone, model);
       }
     });
 
     this.initRetargetingBindings();
+  }
+
+  /**
+   * Sets morph target with smooth continuous exponential dampening.
+   * Eliminates abrupt facial popping and creates authentic biological muscle contraction.
+   */
+  private setMorphSmooth(targetName: string, targetValue: number, delta: number, speed: number = 14): void {
+    const clampedTarget = THREE.MathUtils.clamp(targetValue, 0, 1);
+    for (const mesh of this.faceMeshes) {
+      const index = mesh.morphTargetDictionary?.[targetName];
+      const weights = mesh.morphTargetInfluences;
+      if (index !== undefined && weights) weights[index] = THREE.MathUtils.damp(weights[index], clampedTarget, speed, delta);
+    }
   }
 
   private initRetargetingBindings(): void {
@@ -167,7 +212,8 @@ export class RetargetedIcaro {
     }
   }
 
-  public update(delta = 0.016, elapsedTime = performance.now() * 0.001): void {
+  public update(delta = 0.016, signProgress = 0): void {
+    this.elapsed += delta;
     this.driver.root.updateMatrixWorld(true);
 
     for (const chain of this.armChains) {
@@ -233,38 +279,78 @@ export class RetargetedIcaro {
       }
     }
 
-    // 5. Natural Head Micro-movement & Breathing
-    const head = this.bones.get('Head');
-    if (head) {
-      const breath = Math.sin(elapsedTime * 2.2) * 0.012;
-      const nmm = this.driver.currentNMM || {};
-      const idleNod = Math.sin(elapsedTime * 1.5) * 0.015;
-      const idleTilt = Math.sin(elapsedTime * 1.1) * 0.012;
-      const idleShake = Math.sin(elapsedTime * 0.8) * 0.012;
+    const nmm = this.driver.currentNMM;
+    const smileTarget = THREE.MathUtils.clamp(nmm.smile ?? 0.25, 0, 1);
+    const stroke = Math.sin(Math.PI * signProgress);
+    const shake = Math.sin(3 * Math.PI * signProgress) * stroke;
+    this.head?.pose(
+      (nmm.headNod ?? 0) * (0.15 + 0.8 * stroke) + Math.sin(this.elapsed * 1.5) * 0.012,
+      (nmm.headShake ?? 0) * shake,
+      (nmm.headTilt ?? 0) * 0.85,
+      1 - Math.exp(-16 * delta)
+    );
 
-      const nod = (nmm.headNod || 0) * 1.2 + breath + idleNod;
-      const tilt = (nmm.headTilt || 0) * 1.2 + idleTilt;
-      const shake = (nmm.headShake || 0) * 1.2 + idleShake;
-
-      const emotionEuler = new THREE.Euler(nod, shake, tilt, 'YXZ');
-      const qEmotion = new THREE.Quaternion().setFromEuler(emotionEuler);
-      head.quaternion.copy(this.headBind).multiply(qEmotion);
-    }
-
-    // 6. Natural Eyelid Blinking
     this.blinkTimer += delta;
-    if (this.blinkTimer >= this.nextBlinkInterval) {
-      const blinkProgress = (this.blinkTimer - this.nextBlinkInterval) / 0.16;
-      if (blinkProgress <= 1.0) {
-        const blinkAmount = Math.sin(blinkProgress * Math.PI) * 0.45;
-        if (this.leftUpperLid) this.leftUpperLid.rotation.x = blinkAmount;
-        if (this.rightUpperLid) this.rightUpperLid.rotation.x = blinkAmount;
-      } else {
-        if (this.leftUpperLid) this.leftUpperLid.rotation.x = 0;
-        if (this.rightUpperLid) this.rightUpperLid.rotation.x = 0;
-        this.blinkTimer = 0;
-        this.nextBlinkInterval = 2.2 + Math.random() * 2.0;
-      }
+    const blinkPhase = THREE.MathUtils.clamp((this.blinkTimer - this.nextBlinkInterval) / 0.18, 0, 1);
+    const blink = Math.sin(blinkPhase * Math.PI);
+    if (blinkPhase === 1) {
+      this.blinkTimer = 0;
+      this.nextBlinkInterval = 2.2 + Math.random() * 2;
     }
+    const lidPitch = nmm.eyebrows === 'raised' ? -0.08 : nmm.eyebrows === 'furrowed' ? 0.12 : 0;
+    for (const lid of this.upperLids) {
+      lid.pose(lidPitch + smileTarget * 0.05 + blink * 0.65, 0, 0, 1 - Math.exp(-40 * delta));
+    }
+
+    this.setMorphSmooth('Sorriso', smileTarget, delta, 12);
+    this.setMorphSmooth('BochechaContraida', smileTarget * 0.45, delta, 12);
+
+    // Eyebrows (Raised for Questions/Greetings, Furrowed for Wh-questions/Negation)
+    if (nmm.eyebrows === 'raised') {
+      this.setMorphSmooth('LevantaSobrancelhaDir', 0.95, delta, 14);
+      this.setMorphSmooth('LevantaSobrancelhaEsq', 0.95, delta, 14);
+      this.setMorphSmooth('SobrancelhaDirAberta', 0.85, delta, 14);
+      this.setMorphSmooth('SobrancelhaEsqAberta', 0.85, delta, 14);
+      this.setMorphSmooth('FranzirSobrancelha', 0.0, delta, 14);
+      this.setMorphSmooth('SobrancelhaDirRaiva', 0.0, delta, 14);
+      this.setMorphSmooth('SobrancelhaEsqRaiva', 0.0, delta, 14);
+      this.setMorphSmooth('BaixaSobrancelhaDir', 0.0, delta, 14);
+      this.setMorphSmooth('BaixaSobrancelhaEsq', 0.0, delta, 14);
+    } else if (nmm.eyebrows === 'furrowed') {
+      const browPinch = nmm.headShake ? 0.75 : 0.30;
+      this.setMorphSmooth('FranzirSobrancelha', 0.85, delta, 16);
+      this.setMorphSmooth('SobrancelhaDirRaiva', browPinch, delta, 16);
+      this.setMorphSmooth('SobrancelhaEsqRaiva', browPinch, delta, 16);
+      this.setMorphSmooth('BaixaSobrancelhaDir', 0.45, delta, 14);
+      this.setMorphSmooth('BaixaSobrancelhaEsq', 0.45, delta, 14);
+      this.setMorphSmooth('LevantaSobrancelhaDir', 0.0, delta, 14);
+      this.setMorphSmooth('LevantaSobrancelhaEsq', 0.0, delta, 14);
+      this.setMorphSmooth('SobrancelhaDirAberta', 0.0, delta, 14);
+      this.setMorphSmooth('SobrancelhaEsqAberta', 0.0, delta, 14);
+    } else {
+      // Natural gentle brow lift when smiling warmly
+      const subtleLift = smileTarget > 0.6 ? (smileTarget - 0.6) * 0.5 : 0.0;
+      this.setMorphSmooth('LevantaSobrancelhaDir', subtleLift, delta, 10);
+      this.setMorphSmooth('LevantaSobrancelhaEsq', subtleLift, delta, 10);
+      this.setMorphSmooth('SobrancelhaDirAberta', subtleLift * 0.7, delta, 10);
+      this.setMorphSmooth('SobrancelhaEsqAberta', subtleLift * 0.7, delta, 10);
+      this.setMorphSmooth('FranzirSobrancelha', 0.0, delta, 10);
+      this.setMorphSmooth('SobrancelhaDirRaiva', 0.0, delta, 10);
+      this.setMorphSmooth('SobrancelhaEsqRaiva', 0.0, delta, 10);
+      this.setMorphSmooth('BaixaSobrancelhaDir', 0.0, delta, 10);
+      this.setMorphSmooth('BaixaSobrancelhaEsq', 0.0, delta, 10);
+    }
+
+    // Mouth corners when negating / sad
+    const isNegating = (nmm.headShake || 0) > 0.1 && smileTarget < 0.35;
+    this.setMorphSmooth('BaixaCantoBoca', isNegating ? 0.45 : 0.0, delta, 12);
+    this.setMorphSmooth('baixaBocaCanto_esq', isNegating ? 0.40 : 0.0, delta, 12);
+    this.setMorphSmooth('baixaBocaCanto_dir', isNegating ? 0.40 : 0.0, delta, 12);
+
+    const mouthOpen = THREE.MathUtils.clamp(nmm.mouthOpen ?? 0, 0, 1);
+    this.jaw?.pose(mouthOpen * 0.38, 0, 0, 1 - Math.exp(-18 * delta));
+    this.setMorphSmooth('correcaoAbreBoca', mouthOpen * 1.2, delta, 16);
+    this.setMorphSmooth('LabioSuperior', mouthOpen * 0.55, delta, 16);
+    this.setMorphSmooth('Bico', mouthOpen * 0.30, delta, 16);
   }
 }

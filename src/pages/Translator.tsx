@@ -56,9 +56,8 @@ export const Translator: React.FC = () => {
     try {
       const result = await translateText(formatted, true);
       if (result.clip || (result.tokens && result.tokens.length > 0)) {
-        const firstWord = result.segments[0]?.rawWord || formatted;
         const firstGloss = result.segments[0]?.gloss || '';
-        playClipNow(result.clip, firstWord, firstGloss, result.tokens);
+        playClipNow(result.clip, formatted, firstGloss, result.tokens);
       }
       setRoute('home');
     } catch (e: any) {

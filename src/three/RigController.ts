@@ -4,6 +4,8 @@ import { SigningDriver } from './SigningDriver';
 import { RetargetedIcaro } from './RetargetedIcaro';
 import { SignAnimationEngine, GlossToken } from '../asl/SignAnimationEngine';
 import { usePlayerStore } from '../stores/playerStore';
+import { useSettingsStore } from '../stores/settingsStore';
+import { useAppStore } from '../stores/appStore';
 import { useTranslationStore } from '../stores/translationStore';
 
 export interface BaseAvatar {
@@ -36,24 +38,14 @@ export class RigController {
     this.driver = new SigningDriver();
     this.signEngine = new SignAnimationEngine(this.driver);
 
-    if (avatar.rootGroup) {
+    if (avatar.rootGroup.children.length) {
       this.retargeted = new RetargetedIcaro(avatar.rootGroup, this.driver);
     }
-
-    this.signEngine.onComplete = () => {
-      this.callbacks.onFinish?.();
-    };
 
     this.signEngine.onProgress = (progress, currentTime, duration) => {
       this.callbacks.onProgress?.(progress, currentTime, duration);
     };
 
-    this.signEngine.onTokenChange = (token, index, total) => {
-      const segIndex = index - 1;
-      this.callbacks.onWordChange?.(segIndex);
-      usePlayerStore.getState().setSubtitles(token.text || token.gloss, token.gloss);
-      useTranslationStore.getState().setActiveSegmentIndex(segIndex);
-    };
   }
 
   public setCallbacks(callbacks: RigControllerCallbacks) {
@@ -62,8 +54,8 @@ export class RigController {
 
   public setAvatar(avatar: BaseAvatar) {
     this.avatar = avatar;
-    this.retargeted = new RetargetedIcaro(avatar.rootGroup, this.driver);
     this.driver.applyNeutralRestPose();
+    this.retargeted = new RetargetedIcaro(avatar.rootGroup, this.driver);
     this.retargeted.update(0.016);
   }
 
@@ -73,9 +65,18 @@ export class RigController {
   public playTokens(tokens: GlossToken[], speed: PlaybackSpeed = 1) {
     if (!tokens || !tokens.length) return;
     this.speed = speed;
-    this.currentTokens = tokens;
+    const selected = useSettingsStore.getState().settings.signLanguage ?? 'vsl';
+    this.currentTokens = tokens.map(token => token.signLang ? token : { ...token, signLang: selected });
     this.signEngine.setSpeed(speed);
-    this.signEngine.playSequence(tokens);
+    this.signEngine.playSequence(this.currentTokens, (token, index) => {
+      const segment = index - 1;
+      this.callbacks.onWordChange?.(segment);
+      usePlayerStore.getState().setSubtitles(token.text || token.gloss, token.gloss);
+      useTranslationStore.getState().setActiveSegmentIndex(segment);
+      if (token.type === 'UNSUPPORTED') {
+        useAppStore.getState().showToast(`Chưa có ký hiệu ${token.signLang?.toUpperCase()} cho “${token.text}”.`);
+      }
+    }, () => this.callbacks.onFinish?.());
   }
 
   /**
@@ -143,12 +144,14 @@ export class RigController {
   }
 
   public update(delta: number) {
+    if (this.signEngine.isPaused) return;
     // 1. Advance the kinematic sign animation engine
     this.signEngine.update(delta);
 
     // 2. Transfer exact physical world rotations to Ícaro's actual bones
     if (this.retargeted) {
-      this.retargeted.update(delta);
+      const progress = this.signEngine.isPlaying ? this.signEngine.currentClipTime / this.signEngine.clipDuration : 0;
+      this.retargeted.update(delta, progress);
     }
   }
 

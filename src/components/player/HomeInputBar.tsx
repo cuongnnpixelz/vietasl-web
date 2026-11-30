@@ -1,19 +1,22 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Mic, MicOff, Send, X, Sparkles, Volume2 } from 'lucide-react';
 import { useTranslationStore } from '../../stores/translationStore';
 import { usePlayerStore } from '../../stores/playerStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useAppStore } from '../../stores/appStore';
 import { speechService } from '../../services/speech';
+import { canvasStreamer } from '../../three/CanvasStreamer';
 
 const QUICK_SUGGESTIONS = [
-  { label: 'Xin chào', text: 'Xin chào' },
+  { label: 'Xin chào', text: 'Xin chào bạn' },
+  { label: 'Cảm ơn', text: 'Cảm ơn bạn' },
+  { label: 'Tên là gì?', text: 'Bạn tên là gì?' },
+  { label: 'Khỏe không?', text: 'Bạn có khỏe không?' },
+  { label: 'Ăn cơm', text: 'Ăn cơm' },
+  { label: 'Uống nước', text: 'Uống nước' },
   { label: 'Tôi yêu bạn', text: 'Tôi yêu bạn' },
-  { label: 'Cảm ơn', text: 'Cảm ơn' },
-  { label: 'Bạn thế nào', text: 'Hôm nay bạn thế nào' },
-  { label: 'Giúp tôi', text: 'Làm ơn giúp tôi' },
-  { label: 'Nước (Water)', text: 'Water' },
-  { label: 'Tạm biệt', text: 'Goodbye' }
+  { label: 'Tạm biệt', text: 'Tạm biệt' },
+  { label: 'Xin lỗi', text: 'Tôi xin lỗi' }
 ];
 
 export const HomeInputBar: React.FC = () => {
@@ -29,6 +32,14 @@ export const HomeInputBar: React.FC = () => {
 
   const isPlaying = status === 'playing' || status === 'paused';
 
+  useEffect(() => {
+    const unsubscribe = canvasStreamer.subscribeSpeech((spoken) => {
+      setText(spoken);
+      handleTranslate(spoken);
+    });
+    return () => unsubscribe();
+  }, []);
+
   const handleTranslate = async (textToTranslate = text) => {
     const trimmed = textToTranslate.trim();
     if (!trimmed) {
@@ -39,9 +50,8 @@ export const HomeInputBar: React.FC = () => {
     try {
       const result = await translateText(trimmed, true);
       if (result.clip || (result.tokens && result.tokens.length > 0)) {
-        const firstWord = result.segments[0]?.rawWord || trimmed;
         const firstGloss = result.segments[0]?.gloss || '';
-        playClipNow(result.clip, firstWord, firstGloss, result.tokens);
+        playClipNow(result.clip, trimmed, firstGloss, result.tokens);
       }
     } catch (e: any) {
       showToast('Lỗi biên dịch ký hiệu: ' + (e.message || 'Không thể nhận diện'));
@@ -71,7 +81,11 @@ export const HomeInputBar: React.FC = () => {
         onError: (err) => {
           setIsListening(false);
           setInterimText('');
-          showToast(err);
+          showToast(
+            /iPhone|iPad|iPod/i.test(navigator.userAgent)
+              ? 'Trên iPhone, bạn hãy bấm vào ô nhập chữ và dùng phím Micro trên bàn phím ảo của iPhone để nói tiếng Việt trực tiếp nhé!'
+              : err
+          );
         },
         onEnd: () => {
           setIsListening(false);
