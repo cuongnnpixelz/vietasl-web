@@ -336,6 +336,17 @@ export const BUILTIN_EXTENDED_SIGNS = {
 /**
  * Sign Learner & Knowledge Base Manager
  */
+function indexLearnedSigns(entries) {
+  const indexed = {};
+  for (const [storedKey, entry] of Object.entries(entries)) {
+    if (!entry || !entry.config) continue;
+    const lang = entry.signLang === 'asl' || entry.signLang === 'vsl' ? entry.signLang : 'unknown';
+    const key = entry.key || storedKey;
+    indexed[lang + ':' + key] = { ...entry, key };
+  }
+  return indexed;
+}
+
 export class SignLearner {
   constructor() {
     this.learnedSigns = this.loadFromStorage();
@@ -346,7 +357,7 @@ export class SignLearner {
     try {
       if (typeof localStorage === 'undefined') return {};
       const data = localStorage.getItem(STORAGE_KEY);
-      return data ? JSON.parse(data) : {};
+      return data ? indexLearnedSigns(JSON.parse(data)) : {};
     } catch (e) {
       return {};
     }
@@ -386,9 +397,10 @@ export class SignLearner {
       createdAt: Date.now()
     };
 
-    this.learnedSigns[key] = entry;
+    const scopedKey = signLang + ':' + key;
+    this.learnedSigns[scopedKey] = entry;
     this.saveToStorage();
-    this.cacheKeyframes.delete(key);
+    this.cacheKeyframes.delete(scopedKey);
     return entry;
   }
 
@@ -438,11 +450,12 @@ export class SignLearner {
     };
   }
 
-  deleteSign(key) {
-    if (this.learnedSigns[key]) {
-      delete this.learnedSigns[key];
+  deleteSign(key, signLang = 'vsl') {
+    const scopedKey = signLang + ':' + key;
+    if (this.learnedSigns[scopedKey]) {
+      delete this.learnedSigns[scopedKey];
       this.saveToStorage();
-      this.cacheKeyframes.delete(key);
+      this.cacheKeyframes.delete(scopedKey);
       return true;
     }
     return false;
@@ -452,25 +465,33 @@ export class SignLearner {
     return Object.values(this.learnedSigns);
   }
 
+  findLearnedKey(word, lang) {
+    const key = word.trim().toUpperCase().replace(/[\s-]+/g, '_');
+    return this.learnedSigns[lang + ':' + key]?.key;
+  }
+
   /**
    * Resolves keyframes for a token key, checking learned signs, built-ins, or auto-synthesis
    */
   resolveFrames(key, signLang = 'asl') {
-    if (this.cacheKeyframes.has(key)) return this.cacheKeyframes.get(key);
+    const scopedKey = signLang + ':' + key;
+    if (this.cacheKeyframes.has(scopedKey)) return this.cacheKeyframes.get(scopedKey);
 
     // 1. Check custom learned signs in localStorage
-    if (this.learnedSigns[key]) {
-      const entry = this.learnedSigns[key];
+    if (this.learnedSigns[scopedKey]) {
+      const entry = this.learnedSigns[scopedKey];
       const frames = generateProceduralKeyframes(entry.config);
-      this.cacheKeyframes.set(key, frames);
+      this.cacheKeyframes.set(scopedKey, frames);
       return frames;
     }
+
+    if (signLang !== 'asl') return null;
 
     // 2. Check built-in extended signs
     if (BUILTIN_EXTENDED_SIGNS[key]) {
       const entry = BUILTIN_EXTENDED_SIGNS[key];
       const frames = generateProceduralKeyframes(entry.config);
-      this.cacheKeyframes.set(key, frames);
+      this.cacheKeyframes.set(scopedKey, frames);
       return frames;
     }
 
@@ -484,7 +505,7 @@ export class SignLearner {
         twoHanded: entry.config.twoHanded,
         nmm: entry.nmm
       });
-      this.cacheKeyframes.set(key, frames);
+      this.cacheKeyframes.set(scopedKey, frames);
       return frames;
     }
 
@@ -499,7 +520,7 @@ export class SignLearner {
     try {
       const parsed = JSON.parse(jsonString);
       if (typeof parsed !== 'object' || parsed === null) throw new Error('Dữ liệu JSON không hợp lệ.');
-      this.learnedSigns = { ...this.learnedSigns, ...parsed };
+      this.learnedSigns = { ...this.learnedSigns, ...indexLearnedSigns(parsed) };
       this.saveToStorage();
       this.cacheKeyframes.clear();
       return Object.keys(parsed).length;

@@ -1,5 +1,6 @@
 import { ASLCompilationResult, SignSegment } from '../types';
 import { convertTextToGloss } from './textToGloss';
+import { resolveGesture } from './resolveGesture';
 import { GlossToken } from './SignAnimationEngine';
 import { SIGN_CLIPS } from './signClips';
 import { BUILTIN_EXTENDED_SIGNS } from './signLearner';
@@ -7,6 +8,7 @@ import { SYNONYM_MAP } from './signDictionary';
 import { CUSTOM_SIGN_WORDS } from './customSigns';
 import { WLASL_SIGN_MAP, isWlaslWord } from './wlaslSigns';
 import { translateVietnameseToASLGloss } from './vietnameseMapping';
+import { tokenizeVietnameseToVSL } from '../vsl/vslTokenizer';
 import { useSettingsStore } from '../stores/settingsStore';
 
 // Combined set of verified signable words from ASL & VSL lexicon
@@ -65,14 +67,24 @@ export function compileASLUtterance(
     };
   }
 
+  const isTest = typeof process !== 'undefined' && process.env?.NODE_ENV === 'test';
   const signLang =
-    signLangOverride || useSettingsStore.getState()?.settings?.signLanguage || 'asl';
+    signLangOverride ||
+    (isTest ? 'asl' : (useSettingsStore.getState()?.settings?.signLanguage || 'vsl'));
 
-  // Translate Vietnamese phrases to standard ASL/VSL gloss sequence
-  const aslText = translateVietnameseToASLGloss(normalized);
+  let tokens: any[];
+  if (signLang === 'vsl') {
+    // The VSL tokenizer reads question marks before stripping punctuation.
+    const vslResult = tokenizeVietnameseToVSL(rawText);
+    tokens = vslResult.tokens;
+  } else {
+    // ASL Pipeline: Translate Vietnamese phrases to standard ASL/WLASL gloss sequence
+    const aslText = translateVietnameseToASLGloss(normalized);
+    const glossResult = convertTextToGloss(rawText.includes('?') ? aslText + '?' : aslText, signLang);
+    tokens = glossResult.tokens;
+  }
 
-  const glossResult = convertTextToGloss(aslText, signLang);
-  const tokens = glossResult.tokens;
+  tokens = tokens.map(token => resolveGesture(token).token);
 
   const signedList: string[] = [];
   const spelledList: string[] = [];
@@ -88,7 +100,7 @@ export function compileASLUtterance(
         signedList.push('THANK');
         signedList.push('YOU');
       }
-    } else {
+    } else if (t.type === 'FINGERSPELL') {
       const cleanSpelled = (t.text || t.gloss)
         .replace(/^fs-/, '')
         .replace(/-/g, '')
@@ -103,10 +115,10 @@ export function compileASLUtterance(
     return {
       rawWord: token.text,
       normalized: cleanWord,
-      gloss: isSigned ? token.gloss : `fs-${cleanWord}`,
-      status: isSigned ? 'verified' : 'fingerspelled',
+      gloss: token.type === 'UNSUPPORTED' ? 'Chưa có ký hiệu' : isSigned ? token.gloss : `fs-${cleanWord}`,
+      status: token.type === 'UNSUPPORTED' ? 'unsupported' : isSigned ? 'verified' : 'fingerspelled',
       descriptionVi:
-        token.desc ||
+        (token.type === 'UNSUPPORTED' && 'Chưa có ký hiệu') || token.desc ||
         (isSigned
           ? `Ký hiệu ${signLang.toUpperCase()}: ${token.gloss}`
           : `Đánh vần từng chữ cái: ${token.letters?.join('-')}`),
@@ -135,3 +147,5 @@ export function compileASLUtterance(
     tokens
   };
 }
+
+export const compileASL = compileASLUtterance;

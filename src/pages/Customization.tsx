@@ -1,7 +1,7 @@
 import React from 'react';
 import { Header } from '../components/common/Header';
 import { usePlayerStore, DEFAULT_AVATARS } from '../stores/playerStore';
-import { Check, RotateCcw, Palette, User, Sparkles } from 'lucide-react';
+import { Check, RotateCcw } from 'lucide-react';
 
 const SHIRT_COLORS = ['#1A296B', '#1447A6', '#2365DE', '#DC2626', '#16A34A', '#EAB308', '#9333EA', '#1F2937', '#FFFFFF'];
 const PANTS_COLORS = ['#16161A', '#24292E', '#373F41', '#1E3A8A', '#4B5563', '#164E63', '#451A03'];
@@ -9,7 +9,7 @@ const HAIR_COLORS = ['#343238', '#42281D', '#5B341E', '#23252E', '#CA8A04', '#B4
 const SKIN_TONES = ['#D29471', '#F5C6A5', '#F7D0B7', '#E0AC69', '#C68642', '#8D5524', '#D1D5DB'];
 
 export const Customization: React.FC = () => {
-  const { currentAvatar, avatarConfig, updateAvatarConfig } = usePlayerStore();
+  const { currentAvatar, avatarConfig, setCurrentAvatar, updateAvatarConfig } = usePlayerStore();
 
   const handleReset = () => {
     const defaultConfig = DEFAULT_AVATARS[currentAvatar];
@@ -23,28 +23,19 @@ export const Customization: React.FC = () => {
       <Header title="Cá nhân hóa nhân vật" showBack />
 
       <main className="flex-1 overflow-y-auto p-4 sm:p-6 max-w-2xl w-full mx-auto space-y-6">
-        {/* Active Character Profile Banner */}
-        <div className="p-4 rounded-xl border bg-white border-black/10 shadow-xs flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <div className="w-12 h-12 rounded-full bg-[#1A296B]/10 text-[#1A296B] flex items-center justify-center font-bold">
-              <User size={24} />
-            </div>
-            <div>
-              <div className="flex items-center gap-1.5">
-                <h4 className="font-bold text-base text-[#373F41]">Ícaro (VLibras)</h4>
-                <Sparkles size={14} className="text-amber-500" />
-              </div>
-              <p className="text-xs text-[#939293]">
-                Mô hình 3D chuẩn hóa từ BLENDER_PADRAO_VLIBRAS (83 bone rig, texture PBR 2K)
-              </p>
-            </div>
-          </div>
-          <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-            Đang hoạt động
-          </span>
+        <div role="group" aria-label="Chọn nhân vật" className="grid grid-cols-2 gap-3">
+          {Object.values(DEFAULT_AVATARS).map(({ id, name }) => (
+            <button key={id} aria-pressed={currentAvatar === id} onClick={() => setCurrentAvatar(id)}
+              className={`rounded-xl border bg-white p-4 text-left ${currentAvatar === id ? 'border-[#1447A6]' : 'border-black/10'}`}>
+              <span className="flex items-center justify-between font-bold">
+                {name}{currentAvatar === id && <Check size={16} className="text-[#1447A6]" />}
+              </span>
+              <span className="text-xs text-[#626569]">{id === 'cuong' ? 'Nhân vật phụ' : 'Nhân vật chính'}</span>
+            </button>
+          ))}
         </div>
 
-        {/* Color Customization Groups */}
+        {currentAvatar === 'icaro' && <>
         <div className="bg-white p-5 rounded-xl border border-black/10 shadow-xs space-y-5">
           {/* Shirt Color */}
           <div>
@@ -173,6 +164,7 @@ export const Customization: React.FC = () => {
             <span>Đặt lại màu sắc mặc định</span>
           </button>
         </div>
+        </>}
       </main>
     </div>
   );

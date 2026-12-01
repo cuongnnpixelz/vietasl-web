@@ -1,25 +1,42 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Mic, MicOff, Send, X, Sparkles, Volume2 } from 'lucide-react';
 import { useTranslationStore } from '../../stores/translationStore';
 import { usePlayerStore } from '../../stores/playerStore';
 import { useSettingsStore } from '../../stores/settingsStore';
 import { useAppStore } from '../../stores/appStore';
 import { speechService } from '../../services/speech';
+import { DialogReply, useDialogReply } from './DialogReply';
+import { SpeechLanguageSelect } from './SpeechLanguageSelect';
+import { canvasStreamer } from '../../three/CanvasStreamer';
 
 const QUICK_SUGGESTIONS = [
-  { label: 'Xin chào', text: 'Xin chào' },
+  { label: 'Xin chào', text: 'Xin chào bạn' },
+  { label: 'Cảm ơn', text: 'Cảm ơn bạn' },
+  { label: 'Tên là gì?', text: 'Bạn tên là gì?' },
+  { label: 'Khỏe không?', text: 'Bạn có khỏe không?' },
+  { label: 'Ăn cơm', text: 'Ăn cơm' },
+  { label: 'Uống nước', text: 'Uống nước' },
   { label: 'Tôi yêu bạn', text: 'Tôi yêu bạn' },
-  { label: 'Cảm ơn', text: 'Cảm ơn' },
-  { label: 'Bạn thế nào', text: 'Hôm nay bạn thế nào' },
-  { label: 'Giúp tôi', text: 'Làm ơn giúp tôi' },
-  { label: 'Nước (Water)', text: 'Water' },
-  { label: 'Tạm biệt', text: 'Goodbye' }
+  { label: 'Tạm biệt', text: 'Tạm biệt' },
+  { label: 'Xin lỗi', text: 'Tôi xin lỗi' }
 ];
 
 export const HomeInputBar: React.FC = () => {
   const [text, setText] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [interimText, setInterimText] = useState('');
+  const [dialog, setDialog] = useState(canvasStreamer.getMetrics().turn);
+  useEffect(() => canvasStreamer.subscribe(m => setDialog(m.turn)), []);
+  const reply = useDialogReply(setText);
+  const replyBusy = !!dialog && (dialog.phase !== 'ready' || reply.pending);
+  const managed = !!dialog;
+  useEffect(() => {
+    if (managed) {
+      speechService.abort();
+      setIsListening(false);
+      setInterimText('');
+    }
+  }, [managed]);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const { translateText, isTranslating } = useTranslationStore();
@@ -29,6 +46,15 @@ export const HomeInputBar: React.FC = () => {
 
   const isPlaying = status === 'playing' || status === 'paused';
 
+  useEffect(() => {
+    const unsubscribe = canvasStreamer.subscribeSpeech((spoken) => {
+      if (canvasStreamer.getMetrics().turn) return;
+      setText(spoken);
+      handleTranslate(spoken);
+    });
+    return () => unsubscribe();
+  }, []);
+
   const handleTranslate = async (textToTranslate = text) => {
     const trimmed = textToTranslate.trim();
     if (!trimmed) {
@@ -36,12 +62,13 @@ export const HomeInputBar: React.FC = () => {
       return;
     }
 
+    if (canvasStreamer.getMetrics().turn) { await reply.start('text', trimmed); return; }
     try {
       const result = await translateText(trimmed, true);
+      if (canvasStreamer.getMetrics().turn) return;
       if (result.clip || (result.tokens && result.tokens.length > 0)) {
-        const firstWord = result.segments[0]?.rawWord || trimmed;
         const firstGloss = result.segments[0]?.gloss || '';
-        playClipNow(result.clip, firstWord, firstGloss, result.tokens);
+        playClipNow(result.clip, trimmed, firstGloss, result.tokens);
       }
     } catch (e: any) {
       showToast('Lỗi biên dịch ký hiệu: ' + (e.message || 'Không thể nhận diện'));
@@ -57,30 +84,27 @@ export const HomeInputBar: React.FC = () => {
       const speechLang =
         settings.speechLanguage || (settings.inputLanguage === 'vi' ? 'vi-VN' : 'en-US');
 
-      let currentTranscript = '';
       const started = speechService.startListening(speechLang, {
         onStart: () => {
           setIsListening(true);
           setInterimText('Đang lắng nghe...');
         },
         onResult: (transcript) => {
-          currentTranscript = transcript;
           setText(transcript);
           setInterimText(transcript);
         },
+        onProcessing: () => setInterimText('Đang nhận giọng nói…'),
         onError: (err) => {
           setIsListening(false);
           setInterimText('');
           showToast(err);
         },
+        onFinal: transcript => { void handleTranslate(transcript); },
         onEnd: () => {
           setIsListening(false);
           setInterimText('');
-          if (currentTranscript.trim()) {
-            handleTranslate(currentTranscript);
-          }
         }
-      });
+      }, settings.geminiApiKey);
 
       if (!started) {
         setIsListening(false);
@@ -92,7 +116,7 @@ export const HomeInputBar: React.FC = () => {
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      handleTranslate();
+      if (!replyBusy && !isTranslating) handleTranslate();
     }
   };
 
@@ -103,6 +127,8 @@ export const HomeInputBar: React.FC = () => {
 
   return (
     <div className="absolute bottom-22 left-1/2 -translate-x-1/2 z-20 w-full max-w-xl px-3 sm:px-4 select-none pointer-events-auto">
+      {dialog && <DialogReply turn={dialog} controls={reply} />}
+      {(!dialog || ['warmup','ready','signing','speaking'].includes(dialog.phase)) && <>
       {/* Listening Banner */}
       {isListening && (
         <div className="mb-2 bg-rose-600/90 backdrop-blur-md text-white text-xs px-3.5 py-1.5 rounded-full shadow-lg flex items-center justify-between animate-pulse border border-white/20 max-w-fit mx-auto">
@@ -153,7 +179,8 @@ export const HomeInputBar: React.FC = () => {
           </div>
 
           {/* Microphone Voice Button */}
-          <button
+          {!dialog && <SpeechLanguageSelect disabled={isListening} />}
+          {!dialog && <button
             onClick={handleToggleMic}
             className={`w-10 h-10 rounded-xl flex items-center justify-center transition-all shrink-0 cursor-pointer ${
               isListening
@@ -163,12 +190,12 @@ export const HomeInputBar: React.FC = () => {
             title={isListening ? 'Dừng thu âm' : 'Bấm để nói bằng giọng nói (Mic)'}
           >
             {isListening ? <MicOff size={18} /> : <Mic size={18} />}
-          </button>
+          </button>}
 
           {/* Submit / Translate Button */}
           <button
             onClick={() => handleTranslate()}
-            disabled={isTranslating}
+            disabled={isTranslating || replyBusy}
             className="h-10 px-3.5 sm:px-4 rounded-xl bg-[#1447A6] hover:bg-[#003F86] active:scale-95 text-white flex items-center gap-1.5 transition-all shrink-0 shadow-md shadow-[#1447A6]/20 font-semibold text-xs sm:text-sm cursor-pointer disabled:opacity-50"
             title="Dịch và cho avatar thực hiện ký hiệu"
           >
@@ -192,6 +219,7 @@ export const HomeInputBar: React.FC = () => {
             {QUICK_SUGGESTIONS.map((item) => (
               <button
                 key={item.label}
+                disabled={replyBusy || isTranslating}
                 onClick={() => handlePickSuggestion(item.text)}
                 className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-[#F5F6F8] hover:bg-[#D6E5F9] text-[#4B4B4B] hover:text-[#1447A6] whitespace-nowrap transition-colors cursor-pointer shrink-0"
               >
@@ -201,6 +229,7 @@ export const HomeInputBar: React.FC = () => {
           </div>
         )}
       </div>
+      </>}
     </div>
   );
 };

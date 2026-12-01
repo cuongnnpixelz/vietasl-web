@@ -19,7 +19,7 @@ export const History: React.FC = () => {
 
   const handleReplayItem = async (item: TranslationHistoryItem) => {
     try {
-      const result = await translateText(item.inputText, false);
+      const result = await translateText(item.inputText, false, item.signLanguage);
       if (result.clip) {
         usePlayerStore.getState().playClipNow(result.clip, item.inputText, item.gloss);
         setRoute('home');

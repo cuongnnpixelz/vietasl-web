@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { restingPose, restLocal } from '@three-ws/sign-language';
 import { AvatarConfig } from '../types';
+import { addCuongLegs } from '../avatar/cuong.js';
 
 /**
  * Official 3D Character Model (Ícaro)
@@ -18,6 +19,7 @@ export class AvatarModel {
   // Face / Eyelids / Brow bones for expressions
   private leftUpperLid: THREE.Bone | null = null;
   private rightUpperLid: THREE.Bone | null = null;
+  private headMesh: THREE.SkinnedMesh | null = null;
 
   // Blinking & breathing timers
   private blinkTimer: number = 0;
@@ -40,7 +42,9 @@ export class AvatarModel {
         url,
         (gltf) => {
           const model = gltf.scene;
-          model.name = 'VLibrasCharacter';
+          const isCuong = config?.id === 'cuong';
+          model.name = isCuong ? 'Cường' : 'VLibrasCharacter';
+          if (isCuong) addCuongLegs(model);
 
           // Traverse and collect bones, meshes, and materials
           model.traverse((child) => {
@@ -54,10 +58,17 @@ export class AvatarModel {
               if (bone.name === 'BnPalpebSuper.R') this.rightUpperLid = bone;
             }
 
+            if ((child as THREE.SkinnedMesh).isSkinnedMesh) {
+              const skinned = child as THREE.SkinnedMesh;
+              if (skinned.name === 'cabecaModifAlisson' || (skinned.morphTargetDictionary && Object.keys(skinned.morphTargetDictionary).length > 0)) {
+                this.headMesh = skinned;
+              }
+            }
+
             if ((child as THREE.Mesh).isMesh) {
               const mesh = child as THREE.Mesh;
-              mesh.castShadow = true;
-              mesh.receiveShadow = true;
+              mesh.castShadow = false;
+              mesh.receiveShadow = false;
 
               // Hide non-character helper meshes & accessories
               const name = mesh.name.toLowerCase();
@@ -80,13 +91,9 @@ export class AvatarModel {
             }
           });
 
-          // Scale and position:
-          // Humanoid scale: 0.19 scales 7.75m raw Blender rig to ~1.47m
-          // Position Y=0.04 positions hands and waist well above the bottom navigation bar
-          // while leaving generous headroom for hair and clear overhead space for raised hands
-          const scale = 0.19;
-          model.scale.set(scale, scale, scale);
-          model.position.set(0, 0.04, 0);
+          // Frame Ícaro from the waist up and Cường at full height.
+          model.scale.setScalar(isCuong ? 0.19 : 0.235);
+          model.position.set(0, isCuong ? 0.40 : 0.085, 0);
 
           this.rootGroup.add(model);
           this.isLoaded = true;
@@ -140,7 +147,7 @@ export class AvatarModel {
    * Updates materials based on user customization settings
    */
   public updateColors(config: AvatarConfig): void {
-    if (!this.isLoaded) return;
+    if (!this.isLoaded || config.id === 'cuong') return;
 
     // Navy Shirt
     const shirtMat = this.materials.get('defaultMat') as THREE.MeshStandardMaterial;
@@ -205,6 +212,37 @@ export class AvatarModel {
     if (this.rightUpperLid) {
       this.rightUpperLid.rotation.x = blink * 0.35;
     }
+
+    if (this.headMesh && this.headMesh.morphTargetInfluences && this.headMesh.morphTargetDictionary) {
+      const idx = this.headMesh.morphTargetDictionary['Sorriso'];
+      if (idx !== undefined) {
+        this.headMesh.morphTargetInfluences[idx] = THREE.MathUtils.clamp(smile * 0.85, 0, 1);
+      }
+    }
+  }
+
+  public dispose(): void {
+    const textures = new Set<THREE.Texture>();
+    const materials = new Set<THREE.Material>();
+    this.rootGroup.traverse(child => {
+      if (child instanceof THREE.Mesh) {
+        child.geometry.dispose();
+        const meshMaterials = Array.isArray(child.material) ? child.material : [child.material];
+        meshMaterials.forEach(material => materials.add(material));
+      }
+      if (child instanceof THREE.SkinnedMesh) child.skeleton.dispose();
+    });
+    for (const material of materials) {
+      for (const value of Object.values(material)) {
+        if (value instanceof THREE.Texture) textures.add(value);
+      }
+      material.dispose();
+    }
+    for (const texture of textures) {
+      texture.dispose();
+      texture.image?.close?.();
+    }
+    this.rootGroup.removeFromParent();
   }
 
   public updateIdleAnimation(delta: number, enable: boolean = true): void {
@@ -213,7 +251,8 @@ export class AvatarModel {
   }
 
   /**
-   * Updates blinking and breathing cycle during playback and idle
+   * Updates breathing cycle during playback and idle.
+   * Eyelid blinking and facial morph targets are managed with full NMM responsiveness by RetargetedIcaro.
    */
   public update(delta: number): void {
     if (!this.isLoaded) return;
@@ -227,25 +266,6 @@ export class AvatarModel {
       if (restQ) {
         spine2.quaternion.copy(restQ);
         spine2.rotation.x += breathOffset * 0.05;
-      }
-    }
-
-    // 2. Natural eye blinking (every 3 to 5 seconds)
-    this.blinkTimer += delta;
-    if (!this.isBlinking && this.blinkTimer > 3.5 + Math.random() * 2) {
-      this.isBlinking = true;
-      this.blinkTimer = 0;
-    }
-
-    if (this.isBlinking) {
-      const blinkProgress = this.blinkTimer / 0.18; // 180ms blink
-      if (blinkProgress >= 1.0) {
-        this.isBlinking = false;
-        this.blinkTimer = 0;
-        this.setFacialExpression(0, 0);
-      } else {
-        const blinkAmount = Math.sin(blinkProgress * Math.PI);
-        this.setFacialExpression(blinkAmount, 0);
       }
     }
   }

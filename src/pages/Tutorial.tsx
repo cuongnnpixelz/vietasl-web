@@ -21,7 +21,7 @@ const TUTORIAL_STEPS = [
   {
     icon: User,
     title: '2. Tương tác với Nhân vật 3D',
-    desc: 'Bạn có thể dùng chuột hoặc chạm vuốt màn hình để xoay nhân vật 360 độ, cuộn con lăn để phóng to/thu nhỏ. Bấm nút hình tròn góc trên bên phải để đổi giữa các nhân vật (Minh, Lan, ASL Bot).'
+    desc: 'Kéo để xoay nhân vật, cuộn con lăn để phóng to hoặc thu nhỏ. Bấm nút nhân vật ở góc trên bên phải để chọn Ícaro hoặc Cường.'
   },
   {
     icon: Gauge,

@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { Header } from '../components/common/Header';
 import { useTranslationStore } from '../stores/translationStore';
 import { usePlayerStore } from '../stores/playerStore';
@@ -37,6 +37,7 @@ export const Translator: React.FC = () => {
   const { settings } = useSettingsStore();
 
   const [isListening, setIsListening] = useState(false);
+  useEffect(() => () => speechService.abort(), []);
 
   // Live ASL Gloss preview as user types or picks suggestions
   const livePreview = useMemo(() => {
@@ -56,9 +57,8 @@ export const Translator: React.FC = () => {
     try {
       const result = await translateText(formatted, true);
       if (result.clip || (result.tokens && result.tokens.length > 0)) {
-        const firstWord = result.segments[0]?.rawWord || formatted;
         const firstGloss = result.segments[0]?.gloss || '';
-        playClipNow(result.clip, firstWord, firstGloss, result.tokens);
+        playClipNow(result.clip, formatted, firstGloss, result.tokens);
       }
       setRoute('home');
     } catch (e: any) {
@@ -76,12 +76,13 @@ export const Translator: React.FC = () => {
       const started = speechService.startListening(speechLang, {
         onStart: () => setIsListening(true),
         onResult: (text) => setInputText(text),
+        onFinal: text => { void handleTranslate(text); },
         onError: (err) => {
           setIsListening(false);
           showToast(err);
         },
         onEnd: () => setIsListening(false)
-      });
+      }, settings.geminiApiKey);
       if (!started) {
         setIsListening(false);
       }
@@ -147,6 +148,7 @@ export const Translator: React.FC = () => {
 
             <div className="flex items-center justify-between pt-3 mt-2 border-t border-black/5">
               {/* Mic Speech Button */}
+              <SpeechLanguageSelect disabled={isListening} />
               <button
                 type="button"
                 onClick={handleToggleMic}
@@ -236,3 +238,4 @@ export const Translator: React.FC = () => {
     </div>
   );
 };
+import { SpeechLanguageSelect } from '../components/player/SpeechLanguageSelect';

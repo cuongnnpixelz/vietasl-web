@@ -455,9 +455,9 @@ export function spellingLetters(text, signLang = 'asl') {
   let value = text.normalize('NFD');
   if (signLang === 'vsl') {
     value = value.replace(/[\u0300\u0301\u0303\u0309\u0323]/g, '').normalize('NFC').toUpperCase();
-    return [...value].filter(letter => /^[A-Z0-9ĂÂĐÊÔƠƯ]$/.test(letter));
+    return [...value.replace(/\s/g, '')];
   }
-  return [...value.replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'D').toUpperCase()].filter(letter => /^[A-Z0-9]$/.test(letter));
+  return [...value.replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'D').toUpperCase().replace(/\s/g, '')];
 }
 
 export const spellingLetterDuration = letter => ['J', 'Z', '10'].includes(letter) ? 650 : 350;

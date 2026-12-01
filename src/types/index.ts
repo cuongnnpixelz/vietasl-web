@@ -4,12 +4,14 @@ export type PageRoute =
   | 'home'
   | 'translator'
   | 'dictionary'
+  | 'lessons'
   | 'history'
+  | 'simulation'
   | 'customization'
   | 'settings'
   | 'tutorial';
 
-export type AvatarId = 'icaro';
+export type AvatarId = 'icaro' | 'cuong';
 
 export interface AvatarConfig {
   id: AvatarId;
@@ -73,6 +75,7 @@ export interface DictionaryItem {
 }
 
 export interface TranslationHistoryItem {
+  signLanguage?: 'asl' | 'vsl';
   id: string;
   timestamp: number;
   dateString: string;
@@ -86,7 +89,7 @@ export interface TranslationHistoryItem {
 export interface AppSettings {
   signLanguage?: 'asl' | 'vsl';
   inputLanguage: 'en' | 'vi';
-  speechLanguage: 'en-US' | 'vi-VN';
+  speechLanguage: 'auto' | 'en-US' | 'vi-VN';
   translationEngine: 'hybrid' | 'local';
   geminiApiKey?: string;
   autoSaveHistory: boolean;

@@ -202,6 +202,6 @@ export class SigningDriver {
   }
 
   public setNMM(markers: Partial<NonManualMarkers> = {}): void {
-    this.currentNMM = { ...this.currentNMM, ...markers };
+    this.currentNMM = markers;
   }
 }

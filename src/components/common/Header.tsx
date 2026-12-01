@@ -13,7 +13,9 @@ const ROUTE_TITLES: Record<PageRoute, string> = {
   home: 'VietASL',
   translator: 'Trình dịch',
   dictionary: 'Từ điển ký hiệu',
+  lessons: 'Bài học',
   history: 'Lịch sử dịch',
+  simulation: 'Mô phỏng',
   customization: 'Cá nhân hóa',
   settings: 'Cài đặt',
   tutorial: 'Hướng dẫn sử dụng'
@@ -22,7 +24,7 @@ const ROUTE_TITLES: Record<PageRoute, string> = {
 export const Header: React.FC<HeaderProps> = ({ title, showBack }) => {
   const { currentRoute, setRoute, openMenu } = useAppStore();
   const { settings, updateSetting } = useSettingsStore();
-  const signLang = settings.signLanguage || 'asl';
+  const signLang = settings.signLanguage || 'vsl';
 
   const isHome = currentRoute === 'home';
   const displayTitle = title || ROUTE_TITLES[currentRoute] || 'VietASL';
